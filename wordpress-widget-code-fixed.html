@@ -1,0 +1,280 @@
+<!-- PASTE THIS ENTIRE CODE INTO YOUR WORDPRESS CUSTOM HTML WIDGET -->
+<!-- This version includes debugging to help identify issues -->
+
+<div id="ai-chatbot-root"></div>
+
+<style>
+.ai-chatbot-container {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 999999;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+.ai-chatbot-button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 50%;
+  width: 56px;
+  height: 56px;
+  cursor: pointer;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  transition: all 0.3s;
+  font-size: 24px;
+}
+.ai-chatbot-button:hover {
+  background: #1d4ed8;
+  transform: scale(1.1);
+}
+.ai-chatbot-window {
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+  width: 384px;
+  height: 600px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e5e7eb;
+}
+.ai-chatbot-header {
+  background: #2563eb;
+  color: white;
+  padding: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-radius: 12px 12px 0 0;
+}
+.ai-chatbot-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.ai-chatbot-close {
+  background: transparent;
+  border: none;
+  color: white;
+  cursor: pointer;
+  font-size: 20px;
+  padding: 4px 8px;
+}
+.ai-chatbot-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  background: #f9fafb;
+}
+.ai-chatbot-message {
+  margin-bottom: 12px;
+  display: flex;
+}
+.ai-chatbot-message.user {
+  justify-content: flex-end;
+}
+.ai-chatbot-message-content {
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: 8px;
+  word-wrap: break-word;
+}
+.ai-chatbot-message.user .ai-chatbot-message-content {
+  background: #2563eb;
+  color: white;
+}
+.ai-chatbot-message.assistant .ai-chatbot-message-content {
+  background: white;
+  color: #1f2937;
+  border: 1px solid #e5e7eb;
+}
+.ai-chatbot-form {
+  padding: 16px;
+  background: white;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  gap: 8px;
+  border-radius: 0 0 12px 12px;
+}
+.ai-chatbot-input {
+  flex: 1;
+  padding: 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.ai-chatbot-input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+.ai-chatbot-send {
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+.ai-chatbot-send:disabled {
+  background: #d1d5db;
+  cursor: not-allowed;
+}
+.ai-chatbot-loading {
+  text-align: center;
+  color: #6b7280;
+  padding: 8px;
+}
+@media (max-width: 480px) {
+  .ai-chatbot-window {
+    width: calc(100vw - 32px);
+    height: calc(100vh - 100px);
+  }
+}
+</style>
+
+<script>
+(function() {
+  console.log('Chatbot script loading...');
+  
+  // ========================================
+  // CONFIGURATION - UPDATE THIS URL
+  // ========================================
+  const API_URL = 'http://localhost:3000/api/chat';
+
+  // ========================================
+  // CHATBOT CODE
+  // ========================================
+  let isOpen = false;
+  let messages = [];
+  let isLoading = false;
+  let sessionId = null;
+  let userId = getOrCreateUserId();
+
+  function getOrCreateUserId() {
+    const stored = localStorage.getItem('chatbot_user_id');
+    if (stored) return stored;
+    const newId = 'user_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+    localStorage.setItem('chatbot_user_id', newId);
+    return newId;
+  }
+
+  function init() {
+    console.log('Chatbot initializing...');
+    const container = document.getElementById('ai-chatbot-root');
+    if (!container) {
+      console.error('Container #ai-chatbot-root not found!');
+      return;
+    }
+    console.log('Container found, rendering button...');
+    render();
+  }
+
+  function render() {
+    const container = document.getElementById('ai-chatbot-root');
+    if (!container) return;
+
+    if (!isOpen) {
+      container.innerHTML = '<div class="ai-chatbot-container"><button class="ai-chatbot-button" onclick="window.AIChatbot.toggle()">💬</button></div>';
+      console.log('Chatbot button rendered');
+    } else {
+      const messagesHtml = messages.length === 0 ? 
+        '<div style="text-align: center; color: #6b7280; margin-top: 40px;"><p style="font-size: 18px; margin-bottom: 8px;">👋 Hi! How can I help you?</p><p style="font-size: 14px;">Ask me anything...</p></div>' : 
+        messages.map(function(msg) {
+          return '<div class="ai-chatbot-message ' + msg.role + '"><div class="ai-chatbot-message-content">' + escapeHtml(msg.content) + '</div></div>';
+        }).join('');
+
+      const loadingHtml = isLoading ? '<div class="ai-chatbot-loading">AI is typing...</div>' : '';
+
+      container.innerHTML = '<div class="ai-chatbot-container"><div class="ai-chatbot-window"><div class="ai-chatbot-header"><h3>💬 AI Assistant</h3><button class="ai-chatbot-close" onclick="window.AIChatbot.toggle()">✕</button></div><div class="ai-chatbot-messages" id="ai-messages">' + messagesHtml + loadingHtml + '</div><form class="ai-chatbot-form" onsubmit="window.AIChatbot.send(event); return false;"><input type="text" class="ai-chatbot-input" id="ai-input" placeholder="Type your message..." ' + (isLoading ? 'disabled' : '') + ' /><button type="submit" class="ai-chatbot-send" ' + (isLoading ? 'disabled' : '') + '>Send</button></form></div></div>';
+
+      setTimeout(function() {
+        const input = document.getElementById('ai-input');
+        if (input) input.focus();
+        scrollToBottom();
+      }, 0);
+    }
+  }
+
+  function scrollToBottom() {
+    const messagesEl = document.getElementById('ai-messages');
+    if (messagesEl) {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  function sendMessage(e) {
+    e.preventDefault();
+
+    const input = document.getElementById('ai-input');
+    const message = input ? input.value.trim() : '';
+
+    if (!message || isLoading) return;
+
+    messages.push({
+      role: 'user',
+      content: message
+    });
+
+    isLoading = true;
+    render();
+
+    fetch(API_URL + '/message', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        userId: userId,
+        sessionId: sessionId,
+        message: message,
+      }),
+    })
+    .then(function(response) {
+      return response.json();
+    })
+    .then(function(data) {
+      if (data.sessionId && !sessionId) {
+        sessionId = data.sessionId;
+      }
+
+      messages.push({
+        role: 'assistant',
+        content: data.response || 'Sorry, I could not process your request.'
+      });
+      isLoading = false;
+      render();
+    })
+    .catch(function(error) {
+      console.error('Chatbot error:', error);
+      messages.push({
+        role: 'assistant',
+        content: 'Sorry, there was an error. Please try again.'
+      });
+      isLoading = false;
+      render();
+    });
+  }
+
+  function toggle() {
+    isOpen = !isOpen;
+    render();
+  }
+
+  window.AIChatbot = {
+    toggle: toggle,
+    send: sendMessage
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+  
+  console.log('Chatbot script loaded successfully');
+})();
+</script>
